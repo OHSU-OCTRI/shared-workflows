@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release (e.g. 1.2.3)
+        type: string
+        required: true
+
+jobs:
+  prepare-release:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Validate inputs
+      run: |
+        if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "::error::Version '$VERSION' must be in the form MAJOR.MINOR.PATCH"
+          exit 1
+        fi
+        # Pushing the changelog commit back requires a branch to push to.
+        if [[ "$REF_TYPE" != "branch" ]]; then
+          echo "::error::Releases must be run from a branch"
+          exit 1
+        fi
+      env:
+        VERSION: ${{ inputs.version }}
+        REF_TYPE: ${{ github.ref_type }}
+
+    - name: Check out repository
+      uses: actions/checkout@v7
+
+    - name: Set up Git
+      run: |
+        git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git config --global user.name "github-actions[bot]"
+
+    - name: Update CHANGELOG.md
+      id: update_changelog
+      uses: thomaseizinger/keep-a-changelog-new-release@3.1.0
+      with:
+        tag: v${{ inputs.version }}
+
+    - name: Commit CHANGELOG.md
+      run: |
+        git add CHANGELOG.md
+        git commit -m "Add version ${VERSION} to CHANGELOG.md"
+      env:
+        VERSION: ${{ inputs.version }}
+
+    - name: Tag release
+      run: |
+        git tag -a "v${VERSION}" -m "Release version ${VERSION}"
+        git push origin "HEAD:${BRANCH}"
+        git push origin "v${VERSION}"
+      env:
+        VERSION: ${{ inputs.version }}
+        BRANCH: ${{ github.ref_name }}
+
+    - name: Create GitHub release
+      uses: softprops/action-gh-release@v3
+      with:
+        body: ${{ steps.update_changelog.outputs.release-notes }}
+        draft: false
+        prerelease: false
+        name: ${{ inputs.version }}
+        tag_name: v${{ inputs.version }}
+        generate_release_notes: false
+
+    - name: Update major version tag
+      run: |
+        MAJOR_VERSION=${VERSION%%.*}
+        git tag -f "v${MAJOR_VERSION}"
+        git push origin "v${MAJOR_VERSION}" --force
+      env:
+        VERSION: ${{ inputs.version }}
