@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add new workflows to automate manifest updates when images are pushed (CIS-3850)
 - Allow overriding container image tag configuration in `container-image-build.yaml`
 - Add workflow that runs Playwright for Java e2e test (CIS-3948)
+- Add workflow to release this repository and maintain major version tags (CIS-3961)
 
 ### Changed
 
