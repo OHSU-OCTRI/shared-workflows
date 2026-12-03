@@ -79,29 +79,7 @@ See `java-test-build.yaml` for a similar workflow that does not publish the buil
 
 **Required permissions:** `contents: read`, `packages: write`
 
-If the optional `APP_JAR_NAME` repository variable is defined, the specified JAR file in the `target` directory is uploaded for use by the `java-image-build.yaml` workflow.
-
----
-
-### `java-image-build.yaml`
-
-Builds a container image and pushes to GitHub Container Registry. Use the `java-build.yaml` workflow to build and upload the application JAR file required by this workflow.
-
-**Inputs:**
-| Input | Type | Required | Description |
-|-------|------|----------|-------------|
-| `platforms` | string | no | Comma-separated string of platforms to include in the image (default: linux/amd64,linux/arm64). |
-
-**Outputs:**
-| Output | Type | Description |
-|--------|------|-------------|
-| `digest` | string | Digest of the image in `sha256:HASH_VALUE` format |
-
-**Trigger:** `workflow_call`
-
-**Required secrets/vars:** `GITHUB_TOKEN`, `APP_JAR_NAME` (repository variable), `IMAGE_NAME` (repository variable)
-
-The `APP_JAR_NAME` repository variable must be set to the name of the application JAR file in the `target` directory to ensure that the JAR file is available for the container build, and the `IMAGE_NAME` repository is required to push the image to the registry.
+If the optional `APP_JAR_NAME` repository variable is defined, the specified JAR file in the `target` directory is uploaded for use by the `container-image-build.yaml` workflow.
 
 ---
 
@@ -178,7 +156,7 @@ Uses `repository_dispatch` to notify another repository when an image is pushed.
 |-------|------|----------|-------------|
 | `notify_repo` | string | yes | The repository to notify of the new image |
 | `image_name` | string | yes | The name of the image updated |
-| `image_digest` | string | yes | The new image's sha256 digest, as output by container-image-build.yaml or java-image-build.yaml |
+| `image_digest` | string | yes | The new image's sha256 digest, as output by container-image-build.yaml.yaml |
 | `version_tag` | string | no | Optional image version tag (e.g. for a release) |
 
 **Required secrets:** `dispatch_token`, which must be a personal access token with `contents: write` permission on `notify_repo`.
@@ -249,7 +227,7 @@ Updates the Kubernetes manifests in a repository in response to a new image bein
 | Input | Type | Required | Description |
 |-------|------|----------|-------------|
 | `image_name` | string | yes | Name of the image to update (e.g. ghcr.io/ohsu-octri/example) |
-| `image_digest` | string | yes | New image digest to set in manifests (as output by java-image-build.yaml or container-image-build.yaml) |
+| `image_digest` | string | yes | New image digest to set in manifests (as output by container-image-build.yaml) |
 | `yaml_files` | string | yes | List of YAML files to update. Comma or newline separated list of paths. |
 | `version_tag` | string | no | Optional version tag to set in manifests (e.g. for staging/production) |
 

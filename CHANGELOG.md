@@ -51,3 +51,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Remove obsolete `update_manifests` parameter from `java-release.yaml`
+- Remove `java-image-build.yaml` workflow replaced by `container-image-build.yaml`
