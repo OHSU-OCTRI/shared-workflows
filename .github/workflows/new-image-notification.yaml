@@ -21,6 +21,11 @@ on:
         type: string
         required: false
         default: ''
+      build_identifier:
+        description: Optional build identifier
+        type: string
+        required: false
+        default: ''
     secrets:
       dispatch_token:
         description: 'Personal access token to use for the repository_dispatch call. Must have contents: write permission on the DevOps repo.'
@@ -49,5 +54,6 @@ jobs:
             {
               "image_name": "${{ inputs.image_name }}",
               "image_digest": "${{ inputs.image_digest }}",
-              "version_tag": "${{ steps.normalize-version.outputs.version_tag }}"
+              "version_tag": "${{ steps.normalize-version.outputs.version_tag }}",
+              "build_identifier": "${{ inputs.build_identifier }}"
             }

@@ -1,6 +1,10 @@
 ---
 # Workflow that updates image references found in the specified manifests to a new
 # image digest and optional tag.
+#
+# Updates to an already-tagged version (rebuilds) are committed to
+# release/<version>, created from the version's latest tag if needed, so the
+# release keeps its own manifests. Other updates go to the default branch.
 name: Update Manifests
 
 on:
@@ -23,6 +27,11 @@ on:
         type: string
         required: false
         default: ''
+      build_identifier:
+        description: Optional build identifier to append to the git tag (v<version_tag>_<build_identifier>)
+        type: string
+        required: false
+        default: ''
 
 jobs:
   update-manifests:
@@ -37,6 +46,60 @@ jobs:
         with:
           ref: ${{ steps.default_branch.outputs.branch }}
           fetch-depth: 0
+
+      # Runs before any changes so a bad or duplicate tag fails early.
+      - name: Determine git tag and starting point
+        id: git_tag
+        if: inputs.version_tag != ''
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
+          BUILD_IDENTIFIER: ${{ inputs.build_identifier }}
+        run: |
+          valid='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+          if [[ ! "$VERSION_TAG" =~ $valid ]]; then
+            echo "::error::Invalid version_tag '$VERSION_TAG'"
+            exit 1
+          fi
+          tag="v${VERSION_TAG}"
+
+          if [[ -n "$BUILD_IDENTIFIER" ]]; then
+            if [[ ! "$BUILD_IDENTIFIER" =~ $valid ]]; then
+              echo "::error::Invalid build_identifier '$BUILD_IDENTIFIER'"
+              exit 1
+            fi
+            tag="${tag}_${BUILD_IDENTIFIER}"
+          fi
+
+          if git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+            echo "::error::Tag $tag already exists. Supply a unique build_identifier to tag a rebuild."
+            exit 1
+          fi
+
+          # The _* pattern excludes other versions such as v<version>.1.
+          release_branch="release/${VERSION_TAG}"
+          latest_tag=$(git for-each-ref --sort=-creatordate --count=1 \
+            --format='%(refname:short)' \
+            "refs/tags/v${VERSION_TAG}" "refs/tags/v${VERSION_TAG}_*")
+
+          if git rev-parse -q --verify "refs/remotes/origin/${release_branch}" > /dev/null; then
+            base="${release_branch}"
+            branch="${release_branch}"
+            git checkout -q --detach "refs/remotes/origin/${release_branch}"
+          elif [[ -n "$latest_tag" ]]; then
+            base="${latest_tag}"
+            branch="${release_branch}"
+            git checkout -q --detach "refs/tags/${latest_tag}"
+          else
+            base=""
+            branch=""
+          fi
+          echo "Starting from ${base:-the default branch}"
+
+          {
+            echo "tag=$tag"
+            echo "base=$base"
+            echo "branch=$branch"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Update image references
         id: update
@@ -60,6 +123,7 @@ jobs:
         if: steps.git_diff.outputs.changed == 'true'
         env:
           YAML_FILES: ${{ inputs.yaml_files }}
+          IMAGE_NAME: ${{ inputs.image_name }}
           NEW_IMAGE: ${{ steps.update.outputs.new-image }}
         run: |
           git config user.name "github-actions[bot]"
@@ -70,16 +134,47 @@ jobs:
             [ -n "$file" ] && git add "$file"
           done
 
-          git commit -m "Update ${{ inputs.image_name }} to ${NEW_IMAGE}"
+          git commit -m "Update ${IMAGE_NAME} to ${NEW_IMAGE}"
 
       - name: Create version tag
-        if: steps.git_diff.outputs.changed == 'true' && inputs.version_tag != ''
-        run: git tag "v${{ inputs.version_tag }}"
+        if: steps.git_diff.outputs.changed == 'true' && steps.git_tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.git_tag.outputs.tag }}
+        run: git tag "$TAG"
 
+      # Concurrent updates can push first, so rebase, move the tag, and retry.
       - name: Push changes
         if: steps.git_diff.outputs.changed == 'true'
+        env:
+          BRANCH: ${{ steps.git_tag.outputs.branch || steps.default_branch.outputs.branch }}
+          BASE: ${{ steps.git_tag.outputs.base }}
+          TAG: ${{ steps.git_tag.outputs.tag }}
         run: |
-          git push origin HEAD:${{ steps.default_branch.outputs.branch }}
-          if [ -n "${{ inputs.version_tag }}" ]; then
-            git push origin "v${{ inputs.version_tag }}"
+          pushed=false
+          for attempt in 1 2 3 4 5; do
+            if git push origin "HEAD:refs/heads/${BRANCH}"; then
+              pushed=true
+              break
+            fi
+            echo "Push rejected; rebasing onto origin/${BRANCH} (attempt ${attempt})"
+            sleep $((attempt * 5))
+            git fetch origin "$BRANCH"
+            if ! git rebase "origin/${BRANCH}"; then
+              git rebase --abort
+              echo "::error::Couldn't rebase onto origin/${BRANCH}; another update changed the same lines"
+              exit 1
+            fi
+            if [[ -n "$TAG" ]]; then
+              git tag -f "$TAG"
+            fi
+          done
+
+          if [[ "$pushed" != true ]]; then
+            echo "::error::Couldn't push to ${BRANCH} after 5 attempts"
+            exit 1
           fi
+
+          if [[ -n "$TAG" ]]; then
+            git push origin "refs/tags/${TAG}"
+          fi
+          echo "Pushed to \`${BRANCH}\`${BASE:+ (starting from \`${BASE}\`)}${TAG:+, tagged \`${TAG}\`}" >> "$GITHUB_STEP_SUMMARY"

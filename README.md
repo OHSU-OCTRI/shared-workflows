@@ -23,7 +23,7 @@ Access to GitHub Packages is managed by the automatically-provided `GITHUB_TOKEN
 
 ### Java dependency caching
 
-The Java workflows cache `~/.m2/repository` with `actions/cache`. When `pom.xml` changes, the most recent cache is restored, so only changed dependencies are downloaded. The cache is saved only by `java-build.yaml` on the default branch; the other Java workflows, other branches and PRs restore it. Unused caches expire after 7 days.
+The Java workflows cache `~/.m2/repository` with `actions/cache`. When `pom.xml` changes, the most recent cache is restored, so only changed dependencies are downloaded. The cache is saved only by `java-build.yaml` on the default branch when no `ref` input is given; the other Java workflows, other branches and PRs restore it. Unused caches expire after 7 days.
 
 ## Workflows
 
@@ -38,6 +38,9 @@ Builds a container image and pushes to GitHub Container Registry. Optionally dow
 | `artifact_name` | string | no | Optional artifact to download and use in the build, as created by `actions/upload-artifact`. |
 | `artifact_path` | string | no | Optional destination path for the downloaded artifact. |
 | `image_tags` | string | no | Optional newline-separated tag specification, as accepted by docker/metadata-action. By default, releases are tagged with the application version extracted from the git tag, and merges to the default branch are tagged `latest`. |
+| `image_flavor` | string | no | Optional newline-separated flavor specification, as accepted by docker/metadata-action. |
+| `image_labels` | string | no | Optional newline-separated labels, as accepted by docker/metadata-action. |
+| `ref` | string | no | Optional commit, branch, or tag to build. Defaults to the caller's commit. |
 
 **Outputs:**
 | Output | Type | Description |
@@ -74,6 +77,7 @@ See `java-test-build.yaml` for a similar workflow that does not publish the buil
 | `java_version` | string | yes | Java version for `setup-java` |
 | `publish_to_github_packages` | boolean | no | Whether to publish build to GitHub packages. Defaults to false. |
 | `publish_to_maven_central` | boolean | no | Whether to publish to Maven Central. Defaults to false. |
+| `ref` | string | no | Commit, branch, or tag to build. Defaults to the caller's commit. Builds of an explicit ref don't save the Maven cache, so rebuilding old releases can't evict the default branch's entries. |
 
 **Required secrets:** `MAVEN_GPG_PRIVATE_KEY`, `MAVEN_GPG_PASSPHRASE`, `MAVEN_USERNAME`, `MAVEN_PASSWORD`
 
@@ -158,6 +162,7 @@ Uses `repository_dispatch` to notify another repository when an image is pushed.
 | `image_name` | string | yes | The name of the image updated |
 | `image_digest` | string | yes | The new image's sha256 digest, as output by container-image-build.yaml.yaml |
 | `version_tag` | string | no | Optional image version tag (e.g. for a release) |
+| `build_identifier` | string | no | Optional build identifier, passed through in the dispatch payload (e.g. for `update-manifests.yaml`) |
 
 **Required secrets:** `dispatch_token`, which must be a personal access token with `contents: write` permission on `notify_repo`.
 ---
@@ -219,7 +224,11 @@ Runs Node.js tests. Your `package.json` file must have a script named `test:ci` 
 
 ### `update-manifests.yaml`
 
-Updates the Kubernetes manifests in a repository in response to a new image being pushed. Updates the image digests in the named YAML files, commits the changes, and makes a tag if `version-tag` is set. Changes are then pushed back to the repository.
+Updates the Kubernetes manifests in a repository in response to a new image being pushed. Updates the image digests in the named YAML files, commits the changes, and makes a tag if `version_tag` is set. Changes are then pushed back to the repository.
+
+The tag is named `v<version_tag>`, or `v<version_tag>_<build_identifier>` if `build_identifier` is set. The workflow fails if the tag already exists, so rebuilds of a released version must supply a unique `build_identifier`.
+
+Updates to an already-tagged version (rebuilds) are committed to a `release/<version_tag>` branch, created from the version's latest tag if needed, so the release keeps its own manifests. Other updates are pushed to the default branch. If a push is rejected because of a concurrent update, the workflow rebases and retries up to 5 times.
 
 **Trigger:** `workflow_call`
 
@@ -230,5 +239,6 @@ Updates the Kubernetes manifests in a repository in response to a new image bein
 | `image_digest` | string | yes | New image digest to set in manifests (as output by container-image-build.yaml) |
 | `yaml_files` | string | yes | List of YAML files to update. Comma or newline separated list of paths. |
 | `version_tag` | string | no | Optional version tag to set in manifests (e.g. for staging/production) |
+| `build_identifier` | string | no | Optional build identifier to append to the git tag (`v<version_tag>_<build_identifier>`) |
 
 **Required secrets:** `GITHUB_TOKEN`
