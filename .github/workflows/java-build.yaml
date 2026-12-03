@@ -19,6 +19,14 @@ on:
         type: boolean
         required: false
         default: false
+      ref:
+        description: >-
+          Commit, branch, or tag to build (default: the caller's commit).
+          Explicit refs don't save the Maven cache, so rebuilding old releases
+          can't evict the default branch's entries.
+        type: string
+        required: false
+        default: ''
     secrets:
       MAVEN_GPG_PASSPHRASE:
         description: GPG passphrase to use to sign Maven artifacts
@@ -45,6 +53,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Set up Java environment for GitHub Packages
         uses: actions/setup-java@v6.1.0
@@ -92,6 +102,7 @@ jobs:
       - name: Prune Maven repository
         if: >-
           steps.maven-cache.outputs.cache-hit != 'true' &&
+          inputs.ref == '' &&
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         run: |
           find ~/.m2/repository -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} +
@@ -100,6 +111,7 @@ jobs:
       - name: Save Maven repository
         if: >-
           steps.maven-cache.outputs.cache-hit != 'true' &&
+          inputs.ref == '' &&
           github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         uses: actions/cache/save@v5
         with:
@@ -119,6 +131,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - name: Set up Java environment for Maven Central
         uses: actions/setup-java@v6.1.0
