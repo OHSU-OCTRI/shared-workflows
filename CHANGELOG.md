@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-03
+
 ### Added
 
 - Initial commit
@@ -52,3 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Remove obsolete `update_manifests` parameter from `java-release.yaml`
 - Remove `java-image-build.yaml` workflow replaced by `container-image-build.yaml`
+
+[unreleased]: https://github.com/OHSU-OCTRI/shared-workflows/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/OHSU-OCTRI/shared-workflows/compare/1e9b4c1e8b170f6d118e667ed74c1f5645652925...v1.0.0
