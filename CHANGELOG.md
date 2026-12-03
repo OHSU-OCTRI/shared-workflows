@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Allow `container-image-build.yaml` to override more `docker/metadata-action` inputs (CIS-3961)
 - Add an input to `new-image-notification.yaml` and `update-manifests.yaml` to support underscore tags for existing releases (CIS-3961)
 - Add logic to `update-manifests.yaml` to create `release/` branches for underscore releases instead of clobbering `main` (CIS-3961)
+- Add `rebuild-java-image.yaml` workflow with common rebuild logic (CIS-3961)
 
 ### Fixed
 

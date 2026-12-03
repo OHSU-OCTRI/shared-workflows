@@ -222,6 +222,26 @@ Runs Node.js tests. Your `package.json` file must have a script named `test:ci` 
 
 ---
 
+### `rebuild-java-image.yaml`
+
+Rebuilds an application's container image for an existing release tag, then notifies `DEVOPS_REPO` with `new-image-notification.yaml`. Without `version`, it builds the caller's ref with `container-image-build.yaml`'s default tags (only on the default branch or a tag).
+
+For a release tag, the jar is downloaded from GitHub Packages using the coordinates in `pom.xml`, or built from the tag with `java-build.yaml` if the package isn't found. The image is tagged only with the release version (`latest` is not moved), and a UTC timestamp build identifier is sent so `update-manifests.yaml` creates a unique tag.
+
+**Trigger:** `workflow_call`
+
+**Inputs:**
+| Input | Type | Required | Description |
+|-------|------|----------|-------------|
+| `version` | string | no | Release tag to rebuild (e.g. `v0.4.0`). Defaults to building the caller's ref. |
+| `java_version` | string | no | Java version for building the jar. Defaults to the version in `pom.xml`, then the `JAVA_VERSION` repository variable, then `21`. |
+
+**Required secrets/vars:** `GITHUB_TOKEN`, `REPO_DISPATCH_TOKEN` (see `new-image-notification.yaml`), the secrets required by `java-build.yaml` if the jar is built, and `APP_JAR_NAME`, `IMAGE_NAME`, `DEVOPS_REPO` (repository variables). Callers must pass `secrets: inherit`.
+
+**Required permissions:** `contents: read`, `packages: write`
+
+---
+
 ### `update-manifests.yaml`
 
 Updates the Kubernetes manifests in a repository in response to a new image being pushed. Updates the image digests in the named YAML files, commits the changes, and makes a tag if `version_tag` is set. Changes are then pushed back to the repository.

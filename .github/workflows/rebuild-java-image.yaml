@@ -1,0 +1,252 @@
+---
+# Rebuilds an application's container image for a release tag. Uses the release's
+# jar from GitHub Packages, or builds the jar from the tag if the version was never
+# published. Without `version`, it builds the caller's ref.
+#
+# Called from each application repository's rebuild-image.yaml, which must grant
+# contents: read and packages: write and pass `secrets: inherit`.
+name: Rebuild Java image
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release tag to rebuild, e.g. v0.4.0. Leave empty to build the caller's ref.
+        type: string
+        required: false
+        default: ''
+      java_version:
+        description: Java version override for building the jar. Leave empty to detect it from pom.xml at the tag.
+        type: string
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve release and download jar
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      jar_source: ${{ steps.download.outputs.source || 'build' }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      version_tag: ${{ steps.resolve.outputs.version_tag }}
+      build_identifier: ${{ steps.resolve.outputs.build_identifier }}
+      java_version: ${{ steps.resolve.outputs.java_version }}
+      image_tags: ${{ steps.resolve.outputs.image_tags }}
+      image_flavor: ${{ steps.resolve.outputs.image_flavor }}
+    steps:
+      - name: Validate inputs and repository variables
+        env:
+          VERSION: ${{ inputs.version }}
+          APP_JAR_NAME: ${{ vars.APP_JAR_NAME }}
+          IMAGE_NAME: ${{ vars.IMAGE_NAME }}
+          DEVOPS_REPO: ${{ vars.DEVOPS_REPO }}
+        run: |
+          if [[ -n "$VERSION" && ! "$VERSION" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]; then
+            echo "::error::'$VERSION' is not a valid tag name"
+            exit 1
+          fi
+
+          # Fail here rather than deep in a shared workflow. java-build.yaml
+          # silently skips the jar upload when APP_JAR_NAME is unset.
+          missing=()
+          for name in APP_JAR_NAME IMAGE_NAME DEVOPS_REPO; do
+            [[ -n "${!name}" ]] || missing+=("$name")
+          done
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing repository variables: ${missing[*]}"
+            exit 1
+          fi
+
+      # Checking out the tag also verifies that it exists.
+      - name: Check out pom.xml
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.version != '' && format('refs/tags/{0}', inputs.version) || '' }}
+          sparse-checkout: pom.xml
+          sparse-checkout-cone-mode: false
+
+      - name: Resolve commit, tag, image tags, and Java version
+        id: resolve
+        env:
+          VERSION: ${{ inputs.version }}
+          JAVA_OVERRIDE: ${{ inputs.java_version }}
+          DEFAULT_JAVA: ${{ vars.JAVA_VERSION || '21' }}
+        run: |
+          sha=$(git rev-parse HEAD)
+
+          if [[ -n "$VERSION" ]]; then
+            tag="$VERSION"
+          elif [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag=""
+          fi
+
+          if [[ -n "$tag" ]]; then
+            # github.ref is the default branch, so the semver rule needs an
+            # explicit value, and `latest` must not move to an old release.
+            image_tags="type=semver,pattern={{version}},value=$tag"
+            image_flavor="latest=false"
+            # Unique without reading the DevOps repo's tags, and stable when
+            # failed jobs are re-run.
+            build_identifier=$(date -u +%Y%m%d%H%M%S)
+          else
+            # container-image-build.yaml's default image_tags
+            image_tags=$'type=semver,pattern={{version}}\ntype=raw,value=latest,enable={{is_default_branch}}'
+            image_flavor=""
+            build_identifier=""
+          fi
+
+          # Older tags may target an older Java release than the default branch.
+          java="$JAVA_OVERRIDE"
+          if [[ -z "$java" && -f pom.xml ]]; then
+            java=$(grep -oPm1 '<(java\.version|maven\.compiler\.(release|source))>\s*\K[0-9.]+' pom.xml || true)
+            java="${java#1.}"   # 1.8 -> 8
+          fi
+          java="${java:-$DEFAULT_JAVA}"
+
+          {
+            echo "sha=$sha"
+            echo "version_tag=$tag"
+            echo "build_identifier=$build_identifier"
+            echo "java_version=$java"
+            echo "image_flavor=$image_flavor"
+            echo "image_tags<<IMAGE_TAGS_EOF"
+            echo "$image_tags"
+            echo "IMAGE_TAGS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Rebuild source"
+            echo "| Tag | Build identifier | Commit | Java |"
+            echo "| --- | --- | --- | --- |"
+            echo "| ${tag:-_(none)_} | ${build_identifier:-_(none)_} | \`$sha\` | $java |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download released jar
+        id: download
+        if: steps.resolve.outputs.version_tag != ''
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APP_JAR_NAME: ${{ vars.APP_JAR_NAME }}
+        run: |
+          fallback() {
+            echo "::notice::$1; building the jar from the tag instead"
+            echo "Jar: built from the tag ($1)" >> "$GITHUB_STEP_SUMMARY"
+            echo "source=build" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          [[ -f pom.xml ]] || fallback "No pom.xml at the tag"
+
+          # Inherits groupId and version from <parent> like Maven does, but
+          # can't resolve properties such as ${revision}.
+          coords=$(python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("pom.xml").getroot()
+          for el in root.iter():
+              el.tag = el.tag.rpartition("}")[2]
+          def value(name, inherit=True):
+              text = root.findtext(name) or (inherit and root.findtext(f"parent/{name}")) or ""
+              return text.strip()
+          coords = [value("groupId"), value("artifactId", inherit=False), value("version")]
+          if all(coords) and not any("${" in c for c in coords):
+              print(*coords)
+          PY
+          )
+          [[ -n "$coords" ]] || fallback "Couldn't read the Maven coordinates from pom.xml"
+          read -r group artifact version <<< "$coords"
+
+          jar="target/${APP_JAR_NAME}"
+          url="https://maven.pkg.github.com/${GITHUB_REPOSITORY}/${group//.//}/${artifact}/${version}/${artifact}-${version}.jar"
+          mkdir -p target
+          status=$(curl -sS -L -u "${GITHUB_ACTOR}:${GITHUB_TOKEN}" -o "$jar" -w '%{http_code}' "$url")
+
+          case "$status" in
+            200)
+              unzip -tq "$jar" > /dev/null || { echo "::error::Downloaded $url isn't a valid jar"; exit 1; }
+              ;;
+            404)
+              rm -f "$jar"
+              fallback "${group}:${artifact}:${version} isn't in GitHub Packages"
+              ;;
+            *)
+              # Falling back here would hide a token or permission problem.
+              echo "::error::Downloading $url returned HTTP $status"
+              exit 1
+              ;;
+          esac
+
+          echo "Jar: downloaded \`${group}:${artifact}:${version}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "source=package" >> "$GITHUB_OUTPUT"
+
+      # Same name and contents as java-build.yaml's upload, so
+      # container-image-build.yaml handles either source.
+      - name: Upload jar for container build
+        if: steps.download.outputs.source == 'package'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ github.sha }}-jar
+          path: target/${{ vars.APP_JAR_NAME }}
+          retention-days: 3
+
+  build-java-source:
+    name: Build jar and test
+    needs: resolve
+    if: needs.resolve.outputs.jar_source == 'build'
+    # Reusable workflows can't exceed the caller's permissions.
+    permissions:
+      contents: read
+      packages: write
+    uses: OHSU-OCTRI/shared-workflows/.github/workflows/java-build.yaml@main
+    with:
+      java_version: ${{ needs.resolve.outputs.java_version }}
+      ref: ${{ needs.resolve.outputs.sha }}
+    secrets: inherit
+
+  build-container-image:
+    name: Build container image
+    needs: [resolve, build-java-source]
+    # Without !cancelled(), skipping build-java-source would skip this job too.
+    if: >-
+      !cancelled() &&
+      needs.resolve.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.build-java-source.result) &&
+      (inputs.version != '' || github.ref_name == github.event.repository.default_branch || github.ref_type == 'tag')
+    permissions:
+      contents: read
+      packages: write
+    uses: OHSU-OCTRI/shared-workflows/.github/workflows/container-image-build.yaml@main
+    with:
+      # github.sha isn't the commit built, but this only has to match the name
+      # uploaded earlier in this run.
+      artifact_name: ${{ github.sha }}-jar
+      artifact_path: target
+      ref: ${{ needs.resolve.outputs.sha }}
+      image_tags: ${{ needs.resolve.outputs.image_tags }}
+      image_flavor: ${{ needs.resolve.outputs.image_flavor }}
+      # metadata-action would otherwise label the image with github.sha.
+      image_labels: |
+        org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
+    secrets: inherit
+
+  notify-devops-repo:
+    name: Notify DevOps repo of new image
+    needs: [resolve, build-container-image]
+    # The implicit success() check also fails on the skipped build-java-source.
+    if: "!cancelled() && needs.build-container-image.result == 'success'"
+    uses: OHSU-OCTRI/shared-workflows/.github/workflows/new-image-notification.yaml@main
+    with:
+      notify_repo: ${{ vars.DEVOPS_REPO }}
+      image_name: ${{ vars.IMAGE_NAME }}
+      image_digest: ${{ needs.build-container-image.outputs.digest }}
+      version_tag: ${{ needs.resolve.outputs.version_tag }}
+      build_identifier: ${{ needs.resolve.outputs.build_identifier }}
+    secrets:
+      dispatch_token: ${{ secrets.REPO_DISPATCH_TOKEN }}
