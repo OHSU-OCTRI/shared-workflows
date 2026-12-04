@@ -32,6 +32,16 @@ on:
         type: string
         required: false
         default: ''
+    secrets:
+      push_app_id:
+        description: >-
+          Optional ID of a GitHub App with Contents and Workflows write access,
+          used to push instead of GITHUB_TOKEN. Required to create release
+          branches whose workflow files differ from the default branch's.
+        required: false
+      push_app_private_key:
+        description: Private key for push_app_id.
+        required: false
 
 jobs:
   update-manifests:
@@ -41,11 +51,38 @@ jobs:
         id: default_branch
         run: echo "branch=${{ github.event.repository.default_branch }}" >> "$GITHUB_OUTPUT"
 
+      # The secrets context isn't available in step conditions.
+      - name: Check for push app
+        id: push_app
+        env:
+          APP_ID: ${{ secrets.push_app_id }}
+          APP_KEY: ${{ secrets.push_app_private_key }}
+        run: |
+          if [[ -n "$APP_ID" && -n "$APP_KEY" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # GITHUB_TOKEN can't be granted the workflows permission, which GitHub
+      # requires to push a release branch whose workflow files differ from the
+      # default branch's.
+      - name: Create push token
+        id: push_token
+        if: steps.push_app.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.push_app_id }}
+          private-key: ${{ secrets.push_app_private_key }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-workflows: write
+
       - name: Check out repository
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.default_branch.outputs.branch }}
           fetch-depth: 0
+          token: ${{ steps.push_token.outputs.token || github.token }}
 
       # Runs before any changes so a bad or duplicate tag fails early.
       - name: Determine git tag and starting point
@@ -152,10 +189,22 @@ jobs:
         run: |
           pushed=false
           for attempt in 1 2 3 4 5; do
-            if git push origin "HEAD:refs/heads/${BRANCH}"; then
+            if output=$(git push origin "HEAD:refs/heads/${BRANCH}" 2>&1); then
+              echo "$output"
               pushed=true
               break
             fi
+            echo "$output"
+
+            # Only a push that lost a race can be fixed by rebasing.
+            if grep -q 'workflows` permission' <<< "$output"; then
+              echo "::error::Pushing ${BRANCH} requires the workflows permission. Pass push_app_id and push_app_private_key for a GitHub App with Contents and Workflows write access."
+              exit 1
+            elif ! grep -qE 'non-fast-forward|fetch first|\[rejected\]' <<< "$output"; then
+              echo "::error::Couldn't push to ${BRANCH}"
+              exit 1
+            fi
+
             echo "Push rejected; rebasing onto origin/${BRANCH} (attempt ${attempt})"
             sleep $((attempt * 5))
             git fetch origin "$BRANCH"
