@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Handle race condition in code push in `update-manifests.yaml` (CIS-3961)
+- Add optional secrets to `update-manifests.yaml` to fix issue with creating new release branches (CIS-3961)
 
 ## [1.0.0] - 2026-12-03
 

@@ -262,3 +262,11 @@ Updates to an already-tagged version (rebuilds) are committed to a `release/<ver
 | `build_identifier` | string | no | Optional build identifier to append to the git tag (`v<version_tag>_<build_identifier>`) |
 
 **Required secrets:** `GITHUB_TOKEN`
+
+**Optional secrets:**
+| Secret | Description |
+|--------|-------------|
+| `push_app_id` | ID of a GitHub App with Contents and Workflows write access, used to push instead of `GITHUB_TOKEN` |
+| `push_app_private_key` | Private key for `push_app_id` |
+
+`GITHUB_TOKEN` can't be granted the `workflows` permission, which GitHub requires to push a release branch whose workflow files differ from the default branch's. Pass both `push_app_id` and `push_app_private_key` to create such branches; otherwise the push fails with an error explaining that the permission is needed.
