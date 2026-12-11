@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-11
+
 ### Added
 
 - Allow `container-image-build.yaml` and `java-build.yaml` to build refs that do not have the workflow file (CIS-3961)
@@ -68,5 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remove obsolete `update_manifests` parameter from `java-release.yaml`
 - Remove `java-image-build.yaml` workflow replaced by `container-image-build.yaml`
 
-[unreleased]: https://github.com/OHSU-OCTRI/shared-workflows/compare/v1.0.0...HEAD
+[unreleased]: https://github.com/OHSU-OCTRI/shared-workflows/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/OHSU-OCTRI/shared-workflows/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/OHSU-OCTRI/shared-workflows/compare/1e9b4c1e8b170f6d118e667ed74c1f5645652925...v1.0.0
