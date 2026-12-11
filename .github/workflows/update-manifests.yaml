@@ -68,7 +68,7 @@ jobs:
       - name: Create push token
         id: push_token
         if: steps.push_app.outputs.enabled == 'true'
-        uses: actions/create-github-app-token@v2
+        uses: actions/create-github-app-token@v3
         with:
           app-id: ${{ secrets.push_app_id }}
           private-key: ${{ secrets.push_app_private_key }}
